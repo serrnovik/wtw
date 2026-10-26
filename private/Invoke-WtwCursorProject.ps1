@@ -256,6 +256,9 @@ function Move-WtwCursorWorkspaceForAgents {
     $newId = ConvertTo-WtwCursorWorkspaceId -WorkspacePath $newPath
     $oldUri = ConvertTo-WtwFileUri -Path $oldPath
     $newUri = ConvertTo-WtwFileUri -Path $newPath
+    # Native Windows paths are escaped inside JSON string values.
+    $oldJsonPath = ConvertTo-Json -InputObject $oldPath -Compress
+    $newJsonPath = ConvertTo-Json -InputObject $newPath -Compress
     $workspaceStorageRoot = Join-Path $DataHome 'User/workspaceStorage'
     $oldStoragePath = Join-Path $workspaceStorageRoot $oldId
     $newStoragePath = Join-Path $workspaceStorageRoot $newId
@@ -309,7 +312,7 @@ function Move-WtwCursorWorkspaceForAgents {
             $workspaceJsonPath = Join-Path $newStoragePath 'workspace.json'
             if (Test-Path $workspaceJsonPath) {
                 $workspaceJson = Get-Content -LiteralPath $workspaceJsonPath -Raw
-                $workspaceJson.Replace($oldUri, $newUri).Replace($oldPath, $newPath) |
+                $workspaceJson.Replace($oldUri, $newUri).Replace($oldPath, $newPath).Replace($oldJsonPath, $newJsonPath) |
                     Set-Content -LiteralPath $workspaceJsonPath -Encoding utf8
             }
         }
@@ -317,7 +320,7 @@ function Move-WtwCursorWorkspaceForAgents {
         if (Test-Path $storageJsonPath) {
             Backup-WtwExternalConfig -System 'cursor' -Path $storageJsonPath | Out-Null
             $storageJson = Get-Content -LiteralPath $storageJsonPath -Raw
-            $storageJson.Replace($oldUri, $newUri).Replace($oldPath, $newPath).Replace($oldId, $newId) |
+            $storageJson.Replace($oldUri, $newUri).Replace($oldPath, $newPath).Replace($oldJsonPath, $newJsonPath).Replace($oldId, $newId) |
                 Set-Content -LiteralPath $storageJsonPath -Encoding utf8
         }
 
@@ -327,7 +330,7 @@ function Move-WtwCursorWorkspaceForAgents {
             foreach ($key in $keysToMigrate) {
                 $value = $stateValues[$key]
                 if ([string]::IsNullOrEmpty($value)) { continue }
-                $updatedValue = $value.Replace($oldUri, $newUri).Replace($oldPath, $newPath).Replace($oldId, $newId)
+                $updatedValue = $value.Replace($oldUri, $newUri).Replace($oldPath, $newPath).Replace($oldJsonPath, $newJsonPath).Replace($oldId, $newId)
                 $updateStatement = 'update ItemTable set value = {0} where key = {1};' -f @(
                     (ConvertTo-WtwSqliteLiteral $updatedValue),
                     (ConvertTo-WtwSqliteLiteral $key)
@@ -362,7 +365,7 @@ where instr(key, $oldIdLiteral) > 0
             $workspaceJsonPath = Join-Path $newStoragePath 'workspace.json'
             if (Test-Path $workspaceJsonPath) {
                 $workspaceJson = Get-Content -LiteralPath $workspaceJsonPath -Raw
-                $workspaceJson.Replace($newUri, $oldUri).Replace($newPath, $oldPath) |
+                $workspaceJson.Replace($newUri, $oldUri).Replace($newPath, $oldPath).Replace($newJsonPath, $oldJsonPath) |
                     Set-Content -LiteralPath $workspaceJsonPath -Encoding utf8
             }
             Move-Item -LiteralPath $newStoragePath -Destination $oldStoragePath

@@ -96,6 +96,33 @@ Describe 'Cursor project integration' {
         }
     }
 
+    It 'restores native path references when a label migration fails' {
+        $dataHome = Join-Path $script:tempDir 'Cursor'
+        $oldId = ConvertTo-WtwCursorWorkspaceId -WorkspacePath $script:workspacePath
+        $oldUri = ConvertTo-WtwFileUri -Path $script:workspacePath
+        $oldStoragePath = Join-Path $dataHome "User/workspaceStorage/$oldId"
+        New-Item -ItemType Directory -Path $oldStoragePath -Force | Out-Null
+        $workspaceJsonPath = Join-Path $oldStoragePath 'workspace.json'
+        @{ workspace = $oldUri; fsPath = $script:workspacePath } | ConvertTo-Json -Compress |
+            Set-Content -LiteralPath $workspaceJsonPath -Encoding utf8
+        $storageJsonPath = Join-Path $dataHome 'User/globalStorage/storage.json'
+        $originalGlobalState = @{ opened = $oldUri; fsPath = $script:workspacePath } | ConvertTo-Json -Compress
+        Set-Content -LiteralPath $storageJsonPath -Value $originalGlobalState -NoNewline
+        Mock Test-WtwCursorAppRunning { $false }
+        Mock Backup-WtwExternalConfig { throw 'Simulated global-state backup failure' }
+
+        $result = Move-WtwCursorWorkspaceForAgents -WorkspacePath $script:workspacePath `
+            -PrettyName 'Renamed workspace' -DataHome $dataHome
+
+        $result | Should -Be $script:workspacePath
+        Test-Path -LiteralPath $script:workspacePath | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:tempDir 'Renamed workspace.code-workspace') | Should -BeFalse
+        $restoredWorkspace = Get-Content -LiteralPath $workspaceJsonPath -Raw | ConvertFrom-Json
+        $restoredWorkspace.workspace | Should -Be $oldUri
+        $restoredWorkspace.fsPath | Should -Be $script:workspacePath
+        (Get-Content -LiteralPath $storageJsonPath -Raw) | Should -Be $originalGlobalState
+    }
+
     It 'migrates an existing Agents workspace label without losing project membership' -Skip:(-not (Get-Command sqlite3 -ErrorAction SilentlyContinue)) {
         $dataHome = Join-Path $script:tempDir 'Cursor'
         $statePath = Join-Path $dataHome 'User/globalStorage/state.vscdb'
@@ -108,10 +135,10 @@ Describe 'Cursor project integration' {
         $oldUri = ConvertTo-WtwFileUri -Path $script:workspacePath
         $oldStoragePath = Join-Path $dataHome "User/workspaceStorage/$oldId"
         New-Item -ItemType Directory -Path $oldStoragePath -Force | Out-Null
-        @{ workspace = $oldUri } | ConvertTo-Json -Compress |
+        @{ workspace = $oldUri; fsPath = $script:workspacePath } | ConvertTo-Json -Compress |
             Set-Content -LiteralPath (Join-Path $oldStoragePath 'workspace.json') -Encoding utf8
         Set-Content -LiteralPath (Join-Path $oldStoragePath 'preserved.txt') -Value 'agent state' -Encoding utf8
-        @{ opened = $oldUri; workspaceId = $oldId } | ConvertTo-Json -Compress |
+        @{ opened = $oldUri; workspaceId = $oldId; fsPath = $script:workspacePath } | ConvertTo-Json -Compress |
             Set-Content -LiteralPath $storageJsonPath -Encoding utf8
 
         $recent = @{ entries = @(@{ workspace = @{ id = $oldId; configPath = $oldUri } }) } | ConvertTo-Json -Depth 10 -Compress
@@ -167,6 +194,11 @@ Describe 'Cursor project integration' {
         $migratedProjects[0].id | Should -Be 'project-stable-id'
         $migratedProjects[0].workspace.id | Should -Be $newId
         $migratedProjects[0].workspace.configPath.fsPath | Should -Be $prettyPath
+        $migratedProjects[0].workspace.configPath.path | Should -Be $prettyPath
+        $workspaceState = Get-Content -LiteralPath (Join-Path $dataHome "User/workspaceStorage/$newId/workspace.json") -Raw | ConvertFrom-Json
+        $workspaceState.fsPath | Should -Be $prettyPath
+        $globalState = Get-Content -LiteralPath $storageJsonPath -Raw | ConvertFrom-Json
+        $globalState.fsPath | Should -Be $prettyPath
         $migratedMembership.'agent-stable-id' | Should -Be 'project-stable-id'
 
         $renamedTabKey = "cursor/glass.tabs.v2/$newId/state.json"
