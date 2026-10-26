@@ -53,14 +53,15 @@ Describe 'Codex project integration' {
 
         Set-WtwCodexProjectTrust -ProjectPath $script:projectPath -ConfigPath $configPath
         $content = Get-Content -Path $configPath -Raw
+        $tomlProjectPath = $script:projectPath.Replace('\', '\\')
 
-        $content | Should -Match ([regex]::Escape("[projects.`"$script:projectPath`"]"))
+        $content | Should -Match ([regex]::Escape("[projects.`"$tomlProjectPath`"]"))
         $content | Should -Match 'trust_level = "trusted"'
 
         Remove-WtwCodexProjectTrust -ProjectPath $script:projectPath -ConfigPath $configPath
         $content = Get-Content -Path $configPath -Raw
 
-        $content | Should -Not -Match ([regex]::Escape("[projects.`"$script:projectPath`"]"))
+        $content | Should -Not -Match ([regex]::Escape("[projects.`"$tomlProjectPath`"]"))
     }
 
     It 'updates Codex desktop roots and labels' {

@@ -233,8 +233,11 @@ Describe 'Get-WtwRemoteList' {
     }
 
     It 'strips carriage returns from a Windows remote' {
-        $out = Get-WtwRemoteList -HostEntry $script:winHost 6>&1 | Out-String
-        $out | Should -Not -Match "`r`n`r"
+        # Out-String adds the local OS line endings, including CRLF on Windows.
+        $messages = @(Get-WtwRemoteList -HostEntry $script:winHost 6>&1 |
+            ForEach-Object { $_.MessageData.Message })
+        $messages | Should -Contain '  repo  snowmain'
+        ($messages -join "`n") | Should -Not -Match "`r"
     }
 }
 

@@ -58,6 +58,8 @@ Describe 'Set-WtwClaudeCodeProjectTrust' {
         $script:cfgDir = Join-Path ([System.IO.Path]::GetTempPath()) ("wtw-claudecfg-" + [guid]::NewGuid())
         New-Item -ItemType Directory -Path $script:cfgDir | Out-Null
         $script:cfg = Join-Path $script:cfgDir '.claude.json'
+        $script:projectPath = Join-Path $script:cfgDir 'repo with spaces'
+        $script:otherProjectPath = Join-Path $script:cfgDir 'other repo'
         $env:CLAUDE_CONFIG_DIR = $script:cfgDir
     }
     AfterEach {
@@ -66,25 +68,25 @@ Describe 'Set-WtwClaudeCodeProjectTrust' {
     }
 
     It 'no-ops when Claude Code has no config file' {
-        Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/some-worktree' | Should -BeNullOrEmpty
+        Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath | Should -BeNullOrEmpty
         Test-Path $script:cfg | Should -BeFalse
     }
 
     It 'pre-accepts the trust prompt for a new project' {
         '{"numStartups":3,"projects":{}}' | Set-Content -Path $script:cfg -NoNewline
 
-        $result = Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/new-worktree'
+        $result = Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath
 
-        $result | Should -Be '/tmp/new-worktree'
+        $result | Should -Be $script:projectPath
         $saved = Get-Content $script:cfg -Raw | ConvertFrom-Json
-        $saved.projects.'/tmp/new-worktree'.hasTrustDialogAccepted | Should -BeTrue
+        $saved.projects.($script:projectPath).hasTrustDialogAccepted | Should -BeTrue
         $saved.numStartups | Should -Be 3   # unrelated top-level state survives
     }
 
     It 'preserves existing project state and nesting deeper than the default JSON depth' {
         $existing = @{
             projects = @{
-                '/tmp/existing' = @{
+                $script:projectPath = @{
                     hasTrustDialogAccepted = $false
                     allowedTools           = @('Bash')
                     deep                   = @{ a = @{ b = @{ c = @{ d = 'kept' } } } }
@@ -93,38 +95,42 @@ Describe 'Set-WtwClaudeCodeProjectTrust' {
         } | ConvertTo-Json -Depth 100
         $existing | Set-Content -Path $script:cfg -NoNewline
 
-        Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/existing' | Should -Be '/tmp/existing'
+        Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath | Should -Be $script:projectPath
 
         $saved = Get-Content $script:cfg -Raw | ConvertFrom-Json
-        $saved.projects.'/tmp/existing'.hasTrustDialogAccepted | Should -BeTrue
-        $saved.projects.'/tmp/existing'.allowedTools | Should -Be @('Bash')
-        $saved.projects.'/tmp/existing'.deep.a.b.c.d | Should -Be 'kept'
+        $saved.projects.($script:projectPath).hasTrustDialogAccepted | Should -BeTrue
+        $saved.projects.($script:projectPath).allowedTools | Should -Be @('Bash')
+        $saved.projects.($script:projectPath).deep.a.b.c.d | Should -Be 'kept'
     }
 
     It 'leaves the file byte-identical when the project is already trusted' {
-        '{"projects":{"/tmp/trusted":{"hasTrustDialogAccepted":true}}}' | Set-Content -Path $script:cfg -NoNewline
+        @{ projects = @{ $script:projectPath = @{ hasTrustDialogAccepted = $true } } } |
+            ConvertTo-Json -Depth 10 | Set-Content -Path $script:cfg -NoNewline
         $before = Get-Content $script:cfg -Raw
 
-        Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/trusted' | Should -Be '/tmp/trusted'
+        Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath | Should -Be $script:projectPath
 
         Get-Content $script:cfg -Raw | Should -Be $before
     }
 
     It 'removes only the requested project entry' {
-        '{"projects":{"/tmp/a":{"hasTrustDialogAccepted":true},"/tmp/b":{"hasTrustDialogAccepted":true}}}' |
-            Set-Content -Path $script:cfg -NoNewline
+        @{ projects = @{
+            $script:projectPath = @{ hasTrustDialogAccepted = $true }
+            $script:otherProjectPath = @{ hasTrustDialogAccepted = $true }
+        } } | ConvertTo-Json -Depth 10 | Set-Content -Path $script:cfg -NoNewline
 
-        Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/a' -Remove | Should -Be '/tmp/a'
+        Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath -Remove | Should -Be $script:projectPath
 
         $saved = Get-Content $script:cfg -Raw | ConvertFrom-Json
-        (Get-WtwPropertyNames -Object $saved.projects) | Should -Be @('/tmp/b')
+        (Get-WtwPropertyNames -Object $saved.projects) | Should -Be @($script:otherProjectPath)
     }
 
     It 'no-ops on removal when the project was never registered' {
-        '{"projects":{"/tmp/b":{"hasTrustDialogAccepted":true}}}' | Set-Content -Path $script:cfg -NoNewline
+        @{ projects = @{ $script:otherProjectPath = @{ hasTrustDialogAccepted = $true } } } |
+            ConvertTo-Json -Depth 10 | Set-Content -Path $script:cfg -NoNewline
         $before = Get-Content $script:cfg -Raw
 
-        Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/a' -Remove | Should -BeNullOrEmpty
+        Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath -Remove | Should -BeNullOrEmpty
 
         Get-Content $script:cfg -Raw | Should -Be $before
     }
@@ -132,7 +138,7 @@ Describe 'Set-WtwClaudeCodeProjectTrust' {
     It 'leaves the config untouched when it is not valid JSON' {
         'not json at all' | Set-Content -Path $script:cfg -NoNewline
 
-        Set-WtwClaudeCodeProjectTrust -ProjectPath '/tmp/x' -WarningAction SilentlyContinue |
+        Set-WtwClaudeCodeProjectTrust -ProjectPath $script:projectPath -WarningAction SilentlyContinue |
             Should -BeNullOrEmpty
 
         Get-Content $script:cfg -Raw | Should -Be 'not json at all'
