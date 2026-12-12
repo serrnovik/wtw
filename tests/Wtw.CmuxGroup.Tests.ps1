@@ -482,3 +482,78 @@ Describe 'Get-WtwSelfIdentity' {
         }
     }
 }
+
+Describe 'remote target from a generated group header' {
+    BeforeAll {
+        $script:hosts = @(
+            [PSCustomObject]@{ Name = 'arctictroll'; Aliases = @('at') }
+            [PSCustomObject]@{ Name = 'purpletroll'; Aliases = @('pt') }
+        )
+    }
+
+    It 'reads host and repo from the group key' {
+        $r = ConvertFrom-WtwCmuxRemoteGroupKey -Key 'wtw.group.arctictroll.snowmain1' -Hosts $script:hosts
+        $r.HostSelector | Should -Be 'arctictroll'
+        $r.Name | Should -Be 'snowmain1'
+    }
+
+    It 'returns only the host for a host-home group' {
+        $r = ConvertFrom-WtwCmuxRemoteGroupKey -Key 'wtw.group.arctictroll' -Hosts $script:hosts
+        $r.HostSelector | Should -Be 'arctictroll'
+        $r.Name | Should -Be ''
+    }
+
+    It 'ignores this machine and unknown hosts' {
+        ConvertFrom-WtwCmuxRemoteGroupKey -Key 'wtw.group.self.snowmain1' -Hosts $script:hosts | Should -BeNullOrEmpty
+        ConvertFrom-WtwCmuxRemoteGroupKey -Key 'wtw.group.nowhere.x' -Hosts $script:hosts | Should -BeNullOrEmpty
+        ConvertFrom-WtwCmuxRemoteGroupKey -Key 'something.else' -Hosts $script:hosts | Should -BeNullOrEmpty
+    }
+
+    Context 'header workspaces' {
+        BeforeAll {
+            $script:headerHosts = @(
+                [PSCustomObject]@{ Name = 'arctictroll'; Aliases = @('at'); Emoji = '🧊'; Label = 'AT'; Separator = ' ' }
+            )
+            $script:groups = @(
+                [PSCustomObject]@{
+                    Ref = 'workspace_group:1'; Name = '🧊AT/🎸 my_repo'
+                    Key = 'wtw.group.arctictroll.my-repo'; AnchorRef = 'workspace:11'
+                    Generated = $true; MemberRefs = @('workspace:11', 'workspace:12')
+                }
+            )
+        }
+
+        It 'resolves the header from its group key, keeping the real repo name' {
+            InModuleScope wtw -Parameters @{ Hosts = $script:headerHosts; Groups = $script:groups } {
+                param($Hosts, $Groups)
+                Mock Get-WtwCmuxWorkspaceGroups { $Groups }
+                $header = [PSCustomObject]@{ ref = 'workspace:11'; title = '🧊AT/🎸 my_repo' }
+
+                $r = Resolve-WtwCmuxRemoteSessionFromGroupHeader -Workspace $header -Hosts $Hosts
+                $r.HostSelector | Should -Be 'arctictroll'
+                $r.Name | Should -Be 'my_repo'
+            }
+        }
+
+        It 'stays local when no group is anchored on the workspace' {
+            InModuleScope wtw -Parameters @{ Hosts = $script:headerHosts; Groups = $script:groups } {
+                param($Hosts, $Groups)
+                Mock Get-WtwCmuxWorkspaceGroups { $Groups }
+                $other = [PSCustomObject]@{ ref = 'workspace:99'; title = '🧊AT/🎸 my_repo' }
+
+                Resolve-WtwCmuxRemoteSessionFromGroupHeader -Workspace $other -Hosts $Hosts | Should -BeNullOrEmpty
+            }
+        }
+
+        It 'does not list groups for a workspace that is not titled like a header' {
+            InModuleScope wtw -Parameters @{ Hosts = $script:headerHosts } {
+                param($Hosts)
+                Mock Get-WtwCmuxWorkspaceGroups { throw 'should not be called' }
+                $plain = [PSCustomObject]@{ ref = 'workspace:5'; title = '🟠 🛏️ chezmoi' }
+
+                Resolve-WtwCmuxRemoteSessionFromGroupHeader -Workspace $plain -Hosts $Hosts | Should -BeNullOrEmpty
+                Should -Invoke Get-WtwCmuxWorkspaceGroups -Times 0
+            }
+        }
+    }
+}
