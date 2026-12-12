@@ -191,6 +191,63 @@ function Get-WtwCmuxRemoteGoNameFromTitleRest {
     return ($parts[$index..($parts.Count - 1)] -join ' ')
 }
 
+function ConvertFrom-WtwCmuxRemoteGroupKey {
+    <#
+    .SYNOPSIS
+        Host + repo go-name from a ``wtw.group.<host>[.<repo>]`` group key.
+    .DESCRIPTION
+        Returns $null for ``wtw.group.self.*`` (this machine) and for keys whose
+        machine slug matches no configured host.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()][AllowEmptyString()][string] $Key,
+        [object[]] $Hosts
+    )
+
+    if ($Key -notmatch '^wtw\.group\.(?<machine>[^.]+)(\.(?<repo>.+))?$') { return $null }
+    $machine = $matches['machine']
+    $repo = [string]$matches['repo']
+    if ($machine -eq 'self') { return $null }
+
+    # Get-WtwHosts returns its array as one object; @() would nest it.
+    if ($null -eq $Hosts) { $Hosts = Get-WtwHosts }
+    foreach ($hostEntry in @($Hosts)) {
+        $hostName = [string](Get-WtwPropertyValue -Object $hostEntry -Name 'Name')
+        if (-not $hostName) { continue }
+        if ((ConvertTo-WtwCmuxGroupSlug -Value $hostName) -ne $machine) { continue }
+        return [PSCustomObject]@{
+            HostSelector = $hostName
+            Name         = $repo
+        }
+    }
+    return $null
+}
+
+function Resolve-WtwCmuxRemoteSessionFromGroupHeader {
+    <#
+    .SYNOPSIS
+        Remote target for a generated group header workspace (``🧊AT/🎸 snowmain1``).
+    .DESCRIPTION
+        ``cmux workspace-group create`` makes the header a workspace of its own,
+        without the ``WTW_REMOTE_*`` env or ``wtw-remote:`` description the member
+        workspaces carry. Tabs opened while the header is selected would then
+        start a local shell. The group key still names host and repo.
+    #>
+    [CmdletBinding()]
+    param($Workspace)
+
+    $ref = Get-WtwCmuxWorkspaceRef -Workspace $Workspace
+    if (-not $ref) { return $null }
+
+    foreach ($group in @(Get-WtwCmuxWorkspaceGroups)) {
+        if (-not $group.AnchorRef) { continue }
+        if (-not [string]::Equals($group.AnchorRef, $ref, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        return (ConvertFrom-WtwCmuxRemoteGroupKey -Key $group.Key)
+    }
+    return $null
+}
+
 function Resolve-WtwCmuxRemoteSessionFromWorkspace {
     <#
     .SYNOPSIS
@@ -226,6 +283,9 @@ function Resolve-WtwCmuxRemoteSessionFromWorkspace {
     )
     $parsed = ConvertFrom-WtwCmuxRemoteStatusValue -StatusValue $status
     if ($parsed) { return $parsed }
+
+    $fromGroup = Resolve-WtwCmuxRemoteSessionFromGroupHeader -Workspace $Workspace
+    if ($fromGroup) { return $fromGroup }
 
     $title = Get-WtwCmuxWorkspaceName -Workspace $Workspace
     if (-not $title) { return $null }
