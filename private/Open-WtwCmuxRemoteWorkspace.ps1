@@ -235,15 +235,45 @@ function Resolve-WtwCmuxRemoteSessionFromGroupHeader {
         start a local shell. The group key still names host and repo.
     #>
     [CmdletBinding()]
-    param($Workspace)
+    param(
+        $Workspace,
+        [object[]] $Hosts
+    )
 
     $ref = Get-WtwCmuxWorkspaceRef -Workspace $Workspace
     if (-not $ref) { return $null }
 
+    # Headers are titled ``<host badge>`` or ``<host badge>/<project>``. Skip the
+    # ``workspace-group list`` call for every other workspace.
+    # Get-WtwHosts returns its array as one object; @() would nest it.
+    if ($null -eq $Hosts) { $Hosts = Get-WtwHosts }
+    $title = [string](Get-WtwCmuxWorkspaceName -Workspace $Workspace)
+    $badges = @(foreach ($hostEntry in @($Hosts)) { Get-WtwMachineBadge -HostEntry $hostEntry }) | Where-Object { $_ }
+    $isHeaderTitle = $false
+    foreach ($badge in $badges) {
+        if ($title -eq $badge -or $title.StartsWith("$badge/", [System.StringComparison]::Ordinal)) {
+            $isHeaderTitle = $true
+            break
+        }
+    }
+    if (-not $isHeaderTitle) { return $null }
+
     foreach ($group in @(Get-WtwCmuxWorkspaceGroups)) {
         if (-not $group.AnchorRef) { continue }
         if (-not [string]::Equals($group.AnchorRef, $ref, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        return (ConvertFrom-WtwCmuxRemoteGroupKey -Key $group.Key)
+        $parsed = ConvertFrom-WtwCmuxRemoteGroupKey -Key $group.Key -Hosts $Hosts
+        if (-not $parsed) { return $null }
+
+        # The key slugs the repo (``my_repo`` -> ``my-repo``). The group title
+        # keeps the real name, so prefer it when it slugs back to the key.
+        $slash = $title.IndexOf('/')
+        if ($parsed.Name -and $slash -ge 0) {
+            $fromTitle = Get-WtwCmuxRemoteGoNameFromTitleRest -Rest $title.Substring($slash + 1)
+            if ($fromTitle -and (ConvertTo-WtwCmuxGroupSlug -Value $fromTitle) -eq $parsed.Name) {
+                $parsed.Name = $fromTitle
+            }
+        }
+        return $parsed
     }
     return $null
 }
