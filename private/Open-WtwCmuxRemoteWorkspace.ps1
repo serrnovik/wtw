@@ -452,6 +452,18 @@ function Connect-WtwCmuxCurrentRemoteSession {
     $remote = Get-WtwCmuxCurrentRemoteSession
     if (-not $remote) { return $false }
 
+    $setResume = Get-Command Set-WtwCmuxSurfaceResume -ErrorAction SilentlyContinue
+    $invokeRawCommand = Get-Command Invoke-WtwCmuxRawCommand -ErrorAction SilentlyContinue
+    $cmuxBin = Get-WtwCmuxBin
+    $prettyName = Get-WtwCmuxRemoteSessionPrettyName -Remote $remote
+    if ($setResume) {
+        & $setResume `
+            -Remote $remote `
+            -PrettyName $prettyName `
+            -InvokeRawCommand $invokeRawCommand `
+            -CmuxBin $cmuxBin
+    }
+
     Connect-WtwRemoteWorktree -HostEntry $remote.HostEntry -Name $remote.Name
     return $true
 }

@@ -18,12 +18,20 @@ function Initialize-WtwCmuxCurrentSession {
     $getTabLabel = Get-Command Get-WtwCmuxTabLabel -ErrorAction SilentlyContinue
     $setOverride = Get-Command Set-WtwCmuxTabTitleOverride -ErrorAction SilentlyContinue
     $setTabLabel = Get-Command Set-WtwCmuxCurrentTabLabel -ErrorAction SilentlyContinue
+    $setResume = Get-Command Set-WtwCmuxSurfaceResume -ErrorAction SilentlyContinue
     $invokeRawCommand = Get-Command Invoke-WtwCmuxRawCommand -ErrorAction SilentlyContinue
     $cmuxBin = Get-WtwCmuxBin
 
     $remote = Get-WtwCmuxCurrentRemoteSession
     if ($remote) {
         $prettyName = Get-WtwCmuxRemoteSessionPrettyName -Remote $remote
+        if ($setResume) {
+            & $setResume `
+                -Remote $remote `
+                -PrettyName $prettyName `
+                -InvokeRawCommand $invokeRawCommand `
+                -CmuxBin $cmuxBin
+        }
         if ($setTabLabel) {
             & $setTabLabel `
                 -PrettyName $prettyName `
@@ -77,6 +85,14 @@ function Initialize-WtwCmuxCurrentSession {
     $prettyName = $metadata.PrettyName
     $color = $metadata.Color
     $statusValue = $metadata.StatusValue
+
+    if ($setResume) {
+        & $setResume `
+            -LocalName $currentName `
+            -PrettyName $prettyName `
+            -InvokeRawCommand $invokeRawCommand `
+            -CmuxBin $cmuxBin
+    }
 
     if ($ApplyTerminalSession) {
         # Enter-WtwWorktree (at its end) also pushes cmux metadata on the plain `wtw go`

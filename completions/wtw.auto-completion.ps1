@@ -164,7 +164,7 @@ Register-ArgumentCompleter -Native -CommandName wtw -ScriptBlock {
             @{ Name = 'factory';     Tip = 'Open in Factory desktop app' }
             @{ Name = 'claude';      Tip = 'Open Claude.ai app' }
             @{ Name = 'claudecode';  Tip = 'New Claude Code chat in the worktree (alias: ccode)' }
-            @{ Name = 'cmux';        Tip = 'Open as a cmux workspace (also: wtw --on <host> cmux)' }
+            @{ Name = 'cmux';        Tip = 'Open as a cmux workspace (also: wtw --on <host> cmux; wtw cmux reattach)' }
             @{ Name = 'wmux';        Tip = 'Open as a wmux workspace on Windows' }
             @{ Name = 'wave';        Tip = 'Open in a Wave Terminal block (wsh)' }
             @{ Name = 'herdr';       Tip = 'Open as a Herdr workspace (alias: hd)' }
@@ -234,6 +234,14 @@ Register-ArgumentCompleter -Native -CommandName wtw -ScriptBlock {
                 [System.Management.Automation.CompletionResult]::new($_.Name, $_.Name, 'ParameterValue', $_.Tip)
             }
             return
+        }
+    }
+
+    # wtw cmux reattach — reconnect a restored tab
+    if ($subCommand -in @('cmux', 'cm') -and $elems.Count -eq 2) {
+        $reattachTip = 'Reconnect this cmux tab after a restart'
+        if ([string]::IsNullOrWhiteSpace($wordToComplete) -or 'reattach' -like "$wordToComplete*") {
+            [System.Management.Automation.CompletionResult]::new('reattach', 'reattach', 'ParameterValue', $reattachTip)
         }
     }
 

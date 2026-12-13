@@ -106,7 +106,7 @@ function Invoke-Wtw {
         Write-WtwHost '    codium [name]     Open in VSCodium    (alias: vscodium)'
         Write-WtwHost '    chatgpt [name] [--skip-restart]  Open in ChatGPT (aliases: cgpt, codex)'
         Write-WtwHost '    droid [name]     Open in Factory desktop app (alias: factory)'
-        Write-WtwHost '    cmux [name]       Open in cmux terminal workspace (alias: cm)'
+        Write-WtwHost '    cmux [name]       Open in cmux terminal workspace (alias: cm; reattach after restart)'
         Write-WtwHost '    wmux [name]       Open in wmux terminal workspace (alias: wm)'
         Write-WtwHost '    wave [name]       Open in a Wave Terminal block via wsh (alias: wv)'
         Write-WtwHost '    herdr [name]      Open as a Herdr workspace, starting Herdr in Ghostty if needed (alias: hd)'
@@ -634,6 +634,16 @@ function Invoke-Wtw {
             if (-not (Connect-WtwCmuxCurrentRemoteSession)) {
                 & pwsh -NoLogo
             }
+        }
+        { $_ -in 'cmux', 'cm' } {
+            if ($pos.Count -gt 0 -and $pos[0] -in @('reattach', 'resume')) {
+                Invoke-WtwCmuxReattach
+                return
+            }
+            $resolvedEditor = Resolve-WtwEditorCommand $Command
+            $splat['Editor'] = $resolvedEditor
+            if ($pos.Count -gt 0) { $splat['Name'] = Join-WtwTargetName $pos }
+            Open-WtwWorkspace @splat
         }
         default   {
             # Check if command is an editor shortcut (cursor, cur, code, co, anti, etc.)
