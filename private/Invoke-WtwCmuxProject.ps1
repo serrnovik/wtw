@@ -439,13 +439,13 @@ function New-WtwCmuxRemoteWorkspaceCommand {
                     [PSCustomObject]@{
                         type    = 'terminal'
                         name    = '🌴 wtw'
-                        command = $session.Command
+                        command = (Get-WtwCmuxPwshInitCurrentCommand)
                         focus   = $true
                     }
                     [PSCustomObject]@{
                         type    = 'terminal'
                         name    = 'pwsh'
-                        command = $session.Command
+                        command = (Get-WtwCmuxPwshInitCurrentCommand)
                     }
                 )
             }

@@ -1,14 +1,14 @@
-﻿function ConvertTo-WtwQuotedCliCommand {
+﻿function ConvertTo-WtwPosixQuotedCliCommand {
     <#
     .SYNOPSIS
-        Join argv tokens into a shell command, quoting any that need it.
+        Join argv tokens into a POSIX shell command (zsh after a cmux restart).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyCollection()][string[]] $Tokens)
 
     $quoted = foreach ($token in $Tokens) {
-        if ($token -match "[\s'`"]") {
-            "'" + $token.Replace("'", "''") + "'"
+        if ($token -match '[^\w@%+=:,./-]') {
+            "'" + ($token -replace "'", "'\''") + "'"
         } else {
             $token
         }
@@ -23,7 +23,7 @@ function Get-WtwCmuxResumeShellCommand {
     .DESCRIPTION
         Restored tabs start as the default local shell (often zsh), so the
         command must work from that shell: ``wtw --on <host> go [name]`` or
-        ``wtw go [name]``.
+        ``wtw go [name]``. Quoting is POSIX, not PowerShell.
     #>
     [CmdletBinding()]
     param(
@@ -31,19 +31,25 @@ function Get-WtwCmuxResumeShellCommand {
         [AllowNull()][AllowEmptyString()][string] $LocalName
     )
 
+    $tokens = [System.Collections.Generic.List[string]]::new()
     if ($Remote) {
+        foreach ($part in @('wtw', '--on', [string]$Remote.HostSelector)) {
+            [void]$tokens.Add($part)
+        }
         $via = Get-WtwPropertyValue -Object $Remote -Name 'Via'
-        return Get-WtwCmuxRemoteGoInnerCommand `
-            -HostSelector $Remote.HostSelector `
-            -Name $Remote.Name `
-            -Via $via
+        if ($via) {
+            [void]$tokens.Add('--via')
+            [void]$tokens.Add([string]$via)
+        }
+        [void]$tokens.Add('go')
+        if ($Remote.Name) { [void]$tokens.Add([string]$Remote.Name) }
+        return ConvertTo-WtwPosixQuotedCliCommand -Tokens @($tokens)
     }
 
-    $tokens = [System.Collections.Generic.List[string]]::new()
     [void]$tokens.Add('wtw')
     [void]$tokens.Add('go')
     if ($LocalName) { [void]$tokens.Add($LocalName) }
-    return ConvertTo-WtwQuotedCliCommand -Tokens @($tokens)
+    return ConvertTo-WtwPosixQuotedCliCommand -Tokens @($tokens)
 }
 
 function Get-WtwCmuxResumeCheckpoint {
@@ -110,6 +116,15 @@ function Set-WtwCmuxSurfaceResume {
             '--source', 'cli'
         )) {
         [void]$argumentList.Add($part)
+    }
+
+    if ($env:CMUX_WORKSPACE_ID) {
+        [void]$argumentList.Add('--workspace')
+        [void]$argumentList.Add($env:CMUX_WORKSPACE_ID)
+    }
+    if ($env:CMUX_SURFACE_ID) {
+        [void]$argumentList.Add('--surface')
+        [void]$argumentList.Add($env:CMUX_SURFACE_ID)
     }
 
     $cwd = (Get-Location).Path

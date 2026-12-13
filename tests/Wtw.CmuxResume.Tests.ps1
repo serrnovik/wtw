@@ -32,6 +32,18 @@ Describe 'cmux resume command helpers' {
             Get-WtwCmuxResumeCheckpoint -LocalName 'feature' | Should -Be 'wtw-local:feature'
         }
     }
+
+    It 'uses POSIX quoting so zsh can resume a name with an apostrophe' {
+        InModuleScope wtw {
+            Get-WtwCmuxResumeShellCommand -LocalName "it's" | Should -Be "wtw go 'it'\''s'"
+            $remote = [PSCustomObject]@{
+                HostSelector = 'at'
+                Name         = 'scoring'
+                Via          = 'tailscale'
+            }
+            Get-WtwCmuxResumeShellCommand -Remote $remote | Should -Be 'wtw --on at --via tailscale go scoring'
+        }
+    }
 }
 
 Describe 'Set-WtwCmuxSurfaceResume' {
@@ -53,7 +65,7 @@ Describe 'Set-WtwCmuxSurfaceResume' {
 
                 Should -Invoke Invoke-WtwCmuxRawCommand -Times 1 -Exactly -ParameterFilter {
                     $joined = $ArgumentList -join ' '
-                    $joined -like 'surface resume set --kind wtw --name 🧊AT scoring --checkpoint wtw-remote:at:scoring --source cli --cwd * --shell wtw --on at go scoring'
+                    $joined -like 'surface resume set --kind wtw --name 🧊AT scoring --checkpoint wtw-remote:at:scoring --source cli --workspace workspace:resume --surface surface:resume --cwd * --shell wtw --on at go scoring'
                 }
             }
         } finally {
@@ -154,6 +166,47 @@ Describe 'wtw cmux reattach' {
         } finally {
             if ($null -eq $oldWorkspaceId) { Remove-Item Env:CMUX_WORKSPACE_ID -ErrorAction SilentlyContinue } else { $env:CMUX_WORKSPACE_ID = $oldWorkspaceId }
             if ($null -eq $oldSurfaceId) { Remove-Item Env:CMUX_SURFACE_ID -ErrorAction SilentlyContinue } else { $env:CMUX_SURFACE_ID = $oldSurfaceId }
+        }
+    }
+}
+
+Describe 'cmux resume keeps --via' {
+    It 'reads WTW_REMOTE_VIA from env onto the resume command' {
+        $oldWorkspaceId = $env:CMUX_WORKSPACE_ID
+        $oldSurfaceId = $env:CMUX_SURFACE_ID
+        $oldHost = $env:WTW_REMOTE_HOST
+        $oldName = $env:WTW_REMOTE_NAME
+        $oldVia = $env:WTW_REMOTE_VIA
+        try {
+            $env:CMUX_WORKSPACE_ID = 'workspace:via'
+            $env:CMUX_SURFACE_ID = 'surface:via'
+            $env:WTW_REMOTE_HOST = 'at'
+            $env:WTW_REMOTE_NAME = 'scoring'
+            $env:WTW_REMOTE_VIA = 'tailscale'
+            InModuleScope wtw {
+                Mock Resolve-WtwHost { @{ Name = 'arctictroll'; User = 'sno'; HostNames = @('100.1.2.3') } }
+                Mock Resolve-WtwHostVia { @{ Name = '100.1.2.3'; ViaOverride = 'tailscale' } }
+                Mock Get-WtwCmuxCurrentWorkspaceObject {
+                    [PSCustomObject]@{ name = '🧊AT 🐇 scoring-system-that-works' }
+                }
+                Mock Get-WtwCmuxRemoteSessionPrettyName { '🧊AT scoring' }
+                Mock Get-WtwCmuxBin { 'cmux' }
+                Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+                Mock Connect-WtwRemoteWorktree {}
+                Mock Enter-WtwWorktree { throw 'remote init must not enter a local worktree' }
+
+                Invoke-Wtw __cmux_init_current
+
+                Should -Invoke Invoke-WtwCmuxRawCommand -Times 1 -Exactly -ParameterFilter {
+                    ($ArgumentList -join ' ') -like 'surface resume set --kind wtw * --shell wtw --on at --via tailscale go scoring'
+                }
+            }
+        } finally {
+            if ($null -eq $oldWorkspaceId) { Remove-Item Env:CMUX_WORKSPACE_ID -ErrorAction SilentlyContinue } else { $env:CMUX_WORKSPACE_ID = $oldWorkspaceId }
+            if ($null -eq $oldSurfaceId) { Remove-Item Env:CMUX_SURFACE_ID -ErrorAction SilentlyContinue } else { $env:CMUX_SURFACE_ID = $oldSurfaceId }
+            if ($null -eq $oldHost) { Remove-Item Env:WTW_REMOTE_HOST -ErrorAction SilentlyContinue } else { $env:WTW_REMOTE_HOST = $oldHost }
+            if ($null -eq $oldName) { Remove-Item Env:WTW_REMOTE_NAME -ErrorAction SilentlyContinue } else { $env:WTW_REMOTE_NAME = $oldName }
+            if ($null -eq $oldVia) { Remove-Item Env:WTW_REMOTE_VIA -ErrorAction SilentlyContinue } else { $env:WTW_REMOTE_VIA = $oldVia }
         }
     }
 }

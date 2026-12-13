@@ -342,8 +342,10 @@ than dumping you in the home directory behind a scrolled-off error.
 
 `wtw cmux auth` locally means "open this worktree as a cmux workspace". With
 `--on` the cmux window stays on this machine and opens **two** SSH tabs —
-🌴 wtw and a normal remote pwsh — both running `wtw --on <host> go [name]`.
-The workspace is stamped with `WTW_REMOTE_HOST` / `WTW_REMOTE_NAME`, so the
+🌴 wtw and a normal remote pwsh. Both start with `wtw __cmux_init_current`,
+which SSHs via `wtw --on <host> go [name]` and registers a cmux resume
+command. The workspace is stamped with `WTW_REMOTE_HOST` / `WTW_REMOTE_NAME` /
+`WTW_REMOTE_VIA`, so the
 Command Palette 🌴 wtw and pwsh actions (and the matching tab-bar buttons)
 SSH into that same remote project instead of opening a local shell. Existing
 remote tabs are matched by title or `wtw-remote:` description, never by the
