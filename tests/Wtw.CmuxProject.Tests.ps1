@@ -683,7 +683,7 @@ Describe 'cmux remote SSH workspace' {
             $out = Open-WtwCmuxRemoteWorkspace -HostEntry $HostEntry -HostSelector 'at' -Name 'auth' -Via 'tailscale' -PrintOnly 6>&1 | Out-String
             $out | Should -Match 'new-workspace --name 🧊AT.Auth'
             $out | Should -Match '--layout'
-            $out | Should -Match 'wtw --on at --via tailscale go auth'
+            $out | Should -Match '__cmux_init_current'
         }
     }
 
@@ -728,6 +728,7 @@ Describe 'cmux remote SSH workspace' {
             $create | Should -Match '--env WTW_REMOTE_HOST=at'
             $create | Should -Match '--description wtw-remote: at'
             $create | Should -Match '🌴 wtw'
+            $create | Should -Match '__cmux_init_current'
         }
     }
 
@@ -825,13 +826,16 @@ Describe 'cmux remote SSH workspace' {
                 return [PSCustomObject]@{ ExitCode = 0; Output = '' }
             }
 
-            Open-WtwCmuxRemoteWorkspace -HostEntry $HostEntry -HostSelector 'at' -Name 'auth'
+            Open-WtwCmuxRemoteWorkspace -HostEntry $HostEntry -HostSelector 'at' -Name 'auth' -Via 'tailscale'
 
             $create = $script:cmuxCalls | Where-Object { $_ -like 'new-workspace *' } | Select-Object -First 1
             $create | Should -Match '--env WTW_REMOTE_HOST=at'
             $create | Should -Match '--env WTW_REMOTE_NAME=auth'
+            $create | Should -Match '--env WTW_REMOTE_VIA=tailscale'
             $create | Should -Match '--description wtw-remote: at auth'
             $create | Should -Match '🌴 wtw'
+            $create | Should -Match '__cmux_init_current'
+            $create | Should -Not -Match 'wtw --on at go auth'
         }
     }
 }
@@ -1052,10 +1056,10 @@ Describe 'cmux remote host projects' {
         $config.commands[0].workspace.name | Should -Be '🧊AT.workstation'
         $config.commands[0].workspace.layout.pane.surfaces[0].name | Should -Be '🌴 wtw'
         $config.commands[0].workspace.layout.pane.surfaces[0].command |
-            Should -Be 'pwsh -NoLogo -NoExit -Command "Clear-Host; wtw --on workstation go"'
+            Should -Be 'pwsh -NoLogo -NoExit -Command "Clear-Host; wtw __cmux_init_current"'
         $config.commands[0].workspace.layout.pane.surfaces[1].name | Should -Be 'pwsh'
         $config.commands[0].workspace.layout.pane.surfaces[1].command |
-            Should -Be 'pwsh -NoLogo -NoExit -Command "Clear-Host; wtw --on workstation go"'
+            Should -Be 'pwsh -NoLogo -NoExit -Command "Clear-Host; wtw __cmux_init_current"'
         $config.commands[0].workspace.env.WTW_REMOTE_HOST | Should -Be 'workstation'
     }
 

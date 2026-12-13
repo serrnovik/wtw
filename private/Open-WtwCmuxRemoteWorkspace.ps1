@@ -29,6 +29,17 @@ function Get-WtwCmuxRemoteGoInnerCommand {
     return ($quoted -join ' ')
 }
 
+function Get-WtwCmuxPwshInitCurrentCommand {
+    <#
+    .SYNOPSIS
+        PowerShell start command that applies wtw session + cmux resume binding.
+    #>
+    [CmdletBinding()]
+    param()
+
+    return 'pwsh -NoLogo -NoExit -Command "Clear-Host; wtw __cmux_init_current"'
+}
+
 function Get-WtwCmuxRemoteGoCommand {
     <#
     .SYNOPSIS
@@ -305,6 +316,11 @@ function Resolve-WtwCmuxRemoteSessionFromWorkspace {
                     'environment.WTW_REMOTE_NAME',
                     'workspace.env.WTW_REMOTE_NAME'
                 ))
+            Via          = [string](Get-WtwCmuxObjectValue -Object $Workspace -Names @(
+                    'env.WTW_REMOTE_VIA',
+                    'environment.WTW_REMOTE_VIA',
+                    'workspace.env.WTW_REMOTE_VIA'
+                ))
         }
     }
 
@@ -342,22 +358,33 @@ function Get-WtwCmuxCurrentRemoteSession {
     .SYNOPSIS
         Host + go-name for the current cmux workspace when it is a wtw SSH session.
     .DESCRIPTION
-        Prefers ``WTW_REMOTE_HOST`` / ``WTW_REMOTE_NAME`` (set on the workspace
-        when it was created, inherited by every new tab). Falls back to the
-        workspace object (env, ``wtw-remote:`` description, or host-prefixed
-        title) so older tabs and Command Palette actions still SSH.
+        Prefers ``WTW_REMOTE_HOST`` / ``WTW_REMOTE_NAME`` / ``WTW_REMOTE_VIA``
+        (set on the workspace when it was created, inherited by every new tab).
+        Falls back to the workspace object (env, ``wtw-remote:`` description, or
+        host-prefixed title) so older tabs and Command Palette actions still SSH.
     #>
     [CmdletBinding()]
     param()
 
     $hostSelector = $env:WTW_REMOTE_HOST
     $name = $env:WTW_REMOTE_NAME
+    $via = $env:WTW_REMOTE_VIA
 
     if (-not $hostSelector) {
         $parsed = Resolve-WtwCmuxRemoteSessionFromWorkspace -Workspace (Get-WtwCmuxCurrentWorkspaceObject)
         if ($parsed) {
             $hostSelector = $parsed.HostSelector
             $name = $parsed.Name
+            if (-not $via) { $via = Get-WtwPropertyValue -Object $parsed -Name 'Via' }
+        }
+    } elseif (-not $via) {
+        try {
+            $parsed = Resolve-WtwCmuxRemoteSessionFromWorkspace -Workspace (Get-WtwCmuxCurrentWorkspaceObject)
+            $fromWorkspace = Get-WtwPropertyValue -Object $parsed -Name 'Via'
+            if ($fromWorkspace) { $via = $fromWorkspace }
+        } catch {
+            # Env already named the host; a missing workspace listing must not
+            # block SSH. Via stays empty and resume uses the default address.
         }
     }
 
@@ -366,10 +393,16 @@ function Get-WtwCmuxCurrentRemoteSession {
     $hostEntry = Resolve-WtwHost -Name $hostSelector
     if (-not $hostEntry) { return $null }
 
+    if ($via) {
+        $retargeted = Resolve-WtwHostVia -HostEntry $hostEntry -Via $via
+        if ($retargeted) { $hostEntry = $retargeted }
+    }
+
     return [PSCustomObject]@{
         HostEntry    = $hostEntry
         HostSelector = $hostSelector
         Name         = $name
+        Via          = $via
     }
 }
 
@@ -381,19 +414,20 @@ function Get-WtwCmuxRemoteWorkspaceLayoutJson {
     [CmdletBinding()]
     param([Parameter(Mandatory)] $Session)
 
+    $initCommand = Get-WtwCmuxPwshInitCurrentCommand
     $layout = [PSCustomObject]@{
         pane = [PSCustomObject]@{
             surfaces = @(
                 [PSCustomObject]@{
                     type    = 'terminal'
                     name    = '🌴 wtw'
-                    command = $Session.Command
+                    command = $initCommand
                     focus   = $true
                 }
                 [PSCustomObject]@{
                     type    = 'terminal'
                     name    = 'pwsh'
-                    command = $Session.Command
+                    command = $initCommand
                 }
             )
         }
@@ -407,7 +441,8 @@ function Add-WtwCmuxRemoteWorkspaceEnvArgs {
     param(
         [Parameter(Mandatory)][System.Collections.Generic.List[string]] $ArgumentList,
         [Parameter(Mandatory)][string] $HostSelector,
-        [AllowNull()][AllowEmptyString()][string] $Name
+        [AllowNull()][AllowEmptyString()][string] $Name,
+        [AllowNull()][AllowEmptyString()][string] $Via
     )
 
     [void]$ArgumentList.Add('--env')
@@ -415,6 +450,10 @@ function Add-WtwCmuxRemoteWorkspaceEnvArgs {
     if ($Name) {
         [void]$ArgumentList.Add('--env')
         [void]$ArgumentList.Add("WTW_REMOTE_NAME=$Name")
+    }
+    if ($Via) {
+        [void]$ArgumentList.Add('--env')
+        [void]$ArgumentList.Add("WTW_REMOTE_VIA=$Via")
     }
 }
 
@@ -451,6 +490,18 @@ function Connect-WtwCmuxCurrentRemoteSession {
 
     $remote = Get-WtwCmuxCurrentRemoteSession
     if (-not $remote) { return $false }
+
+    $setResume = Get-Command Set-WtwCmuxSurfaceResume -ErrorAction SilentlyContinue
+    $invokeRawCommand = Get-Command Invoke-WtwCmuxRawCommand -ErrorAction SilentlyContinue
+    $cmuxBin = Get-WtwCmuxBin
+    $prettyName = Get-WtwCmuxRemoteSessionPrettyName -Remote $remote
+    if ($setResume) {
+        & $setResume `
+            -Remote $remote `
+            -PrettyName $prettyName `
+            -InvokeRawCommand $invokeRawCommand `
+            -CmuxBin $cmuxBin
+    }
 
     Connect-WtwRemoteWorktree -HostEntry $remote.HostEntry -Name $remote.Name
     return $true
@@ -647,7 +698,7 @@ function Open-WtwCmuxRemoteWorkspace {
         [void]$cmuxArgs.Add('--group-placement')
         [void]$cmuxArgs.Add('top')
     }
-    Add-WtwCmuxRemoteWorkspaceEnvArgs -ArgumentList $cmuxArgs -HostSelector $HostSelector -Name $Name
+    Add-WtwCmuxRemoteWorkspaceEnvArgs -ArgumentList $cmuxArgs -HostSelector $HostSelector -Name $Name -Via $Via
 
     $createResult = Invoke-WtwCmuxCommand -ArgumentList @($cmuxArgs)
     $usedSingleCommand = $false
@@ -657,7 +708,7 @@ function Open-WtwCmuxRemoteWorkspace {
                 'new-workspace',
                 '--name', $session.PrettyName,
                 '--cwd', $localCwd,
-                '--command', $session.Command,
+                '--command', (Get-WtwCmuxPwshInitCurrentCommand),
                 '--focus', 'true',
                 '--description', $session.StatusValue
             )) {
@@ -670,7 +721,7 @@ function Open-WtwCmuxRemoteWorkspace {
             [void]$fallbackArgs.Add('--group-placement')
             [void]$fallbackArgs.Add('top')
         }
-        Add-WtwCmuxRemoteWorkspaceEnvArgs -ArgumentList $fallbackArgs -HostSelector $HostSelector -Name $Name
+        Add-WtwCmuxRemoteWorkspaceEnvArgs -ArgumentList $fallbackArgs -HostSelector $HostSelector -Name $Name -Via $Via
         $createResult = Invoke-WtwCmuxCommand -ArgumentList @($fallbackArgs)
         $usedSingleCommand = $true
     }
@@ -709,7 +760,7 @@ function Open-WtwCmuxRemoteWorkspace {
         -CurrentColor $null
 
     if ($usedSingleCommand) {
-        Add-WtwCmuxRemoteShellSurface -WorkspaceRef $workspaceRef -Command $session.Command
+        Add-WtwCmuxRemoteShellSurface -WorkspaceRef $workspaceRef -Command (Get-WtwCmuxPwshInitCurrentCommand)
     }
 
     Add-WtwCmuxWorkspaceToGroup -Group $group -WorkspaceRef "$workspaceRef"

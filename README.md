@@ -247,7 +247,7 @@ branches are never force-deleted.
 | `wtw droid [name]` | Open in Factory desktop app (alias: `factory`) |
 | `wtw claude [name]` | Bring the Claude desktop app forward (aliases: `cowork`) |
 | `wtw claudecode [name] [--prompt X]` | Start a new Claude Code chat rooted at the worktree (aliases: `ccode`) |
-| `wtw cmux [name]` | Open the worktree as a cmux workspace (aliases: `cm`). With `--on` / `--at`, opens a local cmux whose terminal SSHs to that host |
+| `wtw cmux [name]` | Open the worktree as a cmux workspace (aliases: `cm`). With `--on` / `--at`, opens a local cmux whose terminal SSHs to that host. `wtw cmux reattach` reconnects a tab after a cmux restart |
 | `wtw wmux [name]` | Open the worktree as a wmux workspace on Windows (aliases: `wm`) |
 | `wtw wave [name]` | Open the worktree as a Wave Terminal block, from inside Wave (aliases: `wv`) |
 | `wtw herdr [name]` | Open the worktree as a Herdr workspace, starting Herdr in Ghostty if needed (aliases: `hd`) |
@@ -342,8 +342,10 @@ than dumping you in the home directory behind a scrolled-off error.
 
 `wtw cmux auth` locally means "open this worktree as a cmux workspace". With
 `--on` the cmux window stays on this machine and opens **two** SSH tabs —
-🌴 wtw and a normal remote pwsh — both running `wtw --on <host> go [name]`.
-The workspace is stamped with `WTW_REMOTE_HOST` / `WTW_REMOTE_NAME`, so the
+🌴 wtw and a normal remote pwsh. Both start with `wtw __cmux_init_current`,
+which SSHs via `wtw --on <host> go [name]` and registers a cmux resume
+command. The workspace is stamped with `WTW_REMOTE_HOST` / `WTW_REMOTE_NAME` /
+`WTW_REMOTE_VIA`, so the
 Command Palette 🌴 wtw and pwsh actions (and the matching tab-bar buttons)
 SSH into that same remote project instead of opening a local shell. Existing
 remote tabs are matched by title or `wtw-remote:` description, never by the
@@ -364,6 +366,17 @@ rename the group. Set this Mac/PC badge with `wtw host self --emoji 🍏 --label
 
 The built-in cmux **+ new terminal** button still uses Ghostty's local default
 shell. Use 🌴 wtw or pwsh in a remote workspace when you want another SSH tab.
+
+After a cmux restart the tab title and tags come back, but the start command
+does not — remote tabs become a local zsh. wtw registers a **resume command**
+on every tab it opens (remote 🌴 wtw, remote pwsh, and local `wtw cmux`
+tabs): `cmux surface resume set --kind wtw` with `wtw --on <host> go [name]`
+or `wtw go [name]`. The first time, right-click the tab and choose
+**Resume Commands → Auto-Restore**; that approves the `wtw` prefix once.
+Tabs opened before 0.2.53: run `wtw cmux reattach` in the restored tab to
+reconnect now and register the binding for next time. An agent that was
+running inside the SSH session does not come back — only the SSH / wtw
+session does.
 
 ```powershell
 wtw --on at                 # open the machine project
@@ -956,6 +969,9 @@ them and `wtw remove` cleans that registration up:
   remote opens place the tab in a sidebar group named
   `<machine-badge>/<repo>` (for example `🍏SP/🎸 snowmain1`).
   `wtw host self --emoji --label` sets this machine's badge.
+  Each tab also gets a cmux resume command so a restart reconnects SSH /
+  `wtw go` instead of leaving a local shell (approve **Auto-Restore** once;
+  `wtw cmux reattach` repairs tabs opened before 0.2.53).
   `wtw create`
   registers a Command-Palette workspace entry in `~/.config/cmux/cmux.json`,
   and `wtw remove` cleans that entry up. Inside cmux terminals, the `wtw.bash` /
