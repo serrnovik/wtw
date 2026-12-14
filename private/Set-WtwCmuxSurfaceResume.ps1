@@ -87,6 +87,7 @@ function Set-WtwCmuxSurfaceResume {
         $Remote,
         [AllowNull()][AllowEmptyString()][string] $LocalName,
         [AllowNull()][AllowEmptyString()][string] $PrettyName,
+        [AllowNull()][AllowEmptyString()][string] $Cwd,
         $InvokeRawCommand,
         [string] $CmuxBin
     )
@@ -127,7 +128,7 @@ function Set-WtwCmuxSurfaceResume {
         [void]$argumentList.Add($env:CMUX_SURFACE_ID)
     }
 
-    $cwd = (Get-Location).Path
+    $cwd = if ($Cwd) { $Cwd } else { (Get-Location).Path }
     if ($cwd) {
         [void]$argumentList.Add('--cwd')
         [void]$argumentList.Add($cwd)
@@ -180,12 +181,26 @@ function Invoke-WtwCmuxReattach {
         return
     }
 
-    $currentName = Resolve-WtwCurrentTarget
+    $resolvedLocal = Resolve-WtwCmuxCurrentLocalTarget -PreferWorkspaceForGroupHeader
+    $currentName = if ($resolvedLocal) { $resolvedLocal.Name } else { $null }
     if ($currentName) {
+        $resumePretty = $currentName
+        $resumeCwd = $null
+        try {
+            $localTarget = & { Resolve-WtwTarget $currentName -SkipFuzzy -ErrorAction SilentlyContinue } 6>$null
+            if ($localTarget) {
+                $localMeta = Resolve-WtwTerminalWorkspaceMetadata -Target $localTarget
+                if ($localMeta) {
+                    if ($localMeta.PrettyName) { $resumePretty = $localMeta.PrettyName }
+                    if ($localMeta.Path) { $resumeCwd = $localMeta.Path }
+                }
+            }
+        } catch {}
         if ($setResume) {
             & $setResume `
                 -LocalName $currentName `
-                -PrettyName $currentName `
+                -PrettyName $resumePretty `
+                -Cwd $resumeCwd `
                 -InvokeRawCommand $invokeRawCommand `
                 -CmuxBin $cmuxBin
         }
