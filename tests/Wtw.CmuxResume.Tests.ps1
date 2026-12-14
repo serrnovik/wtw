@@ -246,3 +246,304 @@ Describe 'cmux init registers a resume command' {
         }
     }
 }
+
+Describe 'cmux local target fallback when tab starts outside the repo' {
+    BeforeEach {
+        $script:origWorkspaceId = $env:CMUX_WORKSPACE_ID
+        $script:origSurfaceId = $env:CMUX_SURFACE_ID
+        $script:origLocalName = $env:WTW_LOCAL_NAME
+        $script:origRemoteHost = $env:WTW_REMOTE_HOST
+        $env:CMUX_WORKSPACE_ID = 'workspace:local-1'
+        $env:CMUX_SURFACE_ID = 'surface:local-1'
+        Remove-Item Env:WTW_LOCAL_NAME -ErrorAction SilentlyContinue
+        Remove-Item Env:WTW_REMOTE_HOST -ErrorAction SilentlyContinue
+
+        $script:snPath = Join-Path $TestDrive 'snowmain1'
+        $script:wtPath = Join-Path $TestDrive 'snowmain1-feat'
+        $script:klPath = Join-Path $TestDrive 'kulissa-landing'
+        $script:cmPath = Join-Path $TestDrive 'chezmoi'
+        New-Item -Path $script:snPath, $script:wtPath, $script:klPath, $script:cmPath -ItemType Directory -Force | Out-Null
+
+        $script:fakeRegistry = [PSCustomObject]@{
+            repos = [PSCustomObject]@{
+                snowmain1         = [PSCustomObject]@{
+                    mainPath  = $script:snPath
+                    aliases   = @('sn1', 'snowmain1')
+                    emoji     = '🎸'
+                    worktrees = [PSCustomObject]@{
+                        'feat-x' = [PSCustomObject]@{
+                            path       = $script:wtPath
+                            prettyName = '🟢 Feat X'
+                            color      = '#22aa44'
+                        }
+                    }
+                }
+                'kulissa-landing' = [PSCustomObject]@{
+                    mainPath  = $script:klPath
+                    aliases   = @('kl')
+                    emoji     = '🎭'
+                    worktrees = [PSCustomObject]@{}
+                }
+                chezmoi           = [PSCustomObject]@{
+                    mainPath  = $script:cmPath
+                    aliases   = @('cm')
+                    emoji     = '🛏️'
+                    worktrees = [PSCustomObject]@{}
+                }
+            }
+        }
+    }
+
+    AfterEach {
+        if ($null -eq $script:origWorkspaceId) { Remove-Item Env:CMUX_WORKSPACE_ID -ErrorAction SilentlyContinue } else { $env:CMUX_WORKSPACE_ID = $script:origWorkspaceId }
+        if ($null -eq $script:origSurfaceId) { Remove-Item Env:CMUX_SURFACE_ID -ErrorAction SilentlyContinue } else { $env:CMUX_SURFACE_ID = $script:origSurfaceId }
+        if ($null -eq $script:origLocalName) { Remove-Item Env:WTW_LOCAL_NAME -ErrorAction SilentlyContinue } else { $env:WTW_LOCAL_NAME = $script:origLocalName }
+        if ($null -eq $script:origRemoteHost) { Remove-Item Env:WTW_REMOTE_HOST -ErrorAction SilentlyContinue } else { $env:WTW_REMOTE_HOST = $script:origRemoteHost }
+    }
+
+    It 'recovers local target from sidebar-state wtw status when cwd is home and records target cwd on resume' {
+        $reg = $script:fakeRegistry
+        $snPath = $script:snPath
+        InModuleScope wtw -Parameters @{ reg = $reg; snPath = $snPath } {
+            param($reg, $snPath)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwColors { [PSCustomObject]@{ assignments = [PSCustomObject]@{ 'snowmain1/main' = '#aaaaaa' } } }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { $null }
+            Mock Get-WtwCmuxWorkspaceByRef { $null }
+            Mock Get-WtwCmuxCurrentWorkspaceObject {
+                [PSCustomObject]@{
+                    ref               = 'workspace:local-1'
+                    title             = '⚪ 🎸 snowmain1'
+                    current_directory = '/Users/sno'
+                    description       = $null
+                }
+            }
+            Mock Invoke-WtwCmuxCommand {
+                param($ArgumentList)
+                if (($ArgumentList -join ' ') -eq 'sidebar-state --workspace workspace:local-1') {
+                    return [PSCustomObject]@{
+                        ExitCode = 0
+                        Output   = "cwd=/Users/sno`nstatus_count=1`n  wtw=snowmain1 icon=git-branch color=#aaaaaa priority=90"
+                    }
+                }
+                return [PSCustomObject]@{ ExitCode = 1; Output = '' }
+            }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw __cmux_init_current
+
+            Should -Invoke Enter-WtwWorktree -Times 1 -Exactly -ParameterFilter { $Name -eq 'sn1' }
+            Should -Invoke Invoke-WtwCmuxRawCommand -Times 1 -Exactly -ParameterFilter {
+                $joined = $ArgumentList -join ' '
+                $joined -like "surface resume set --kind wtw * --cwd $([System.IO.Path]::GetFullPath($snPath)) --shell wtw go sn1"
+            }
+        }
+    }
+
+    It 'recovers a local worktree from workspace description wtw: repo/task when cwd is home' {
+        $reg = $script:fakeRegistry
+        $wtPath = $script:wtPath
+        InModuleScope wtw -Parameters @{ reg = $reg; wtPath = $wtPath } {
+            param($reg, $wtPath)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwColors { [PSCustomObject]@{ assignments = [PSCustomObject]@{} } }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { $null }
+            Mock Get-WtwCmuxWorkspaceByRef { $null }
+            Mock Get-WtwCmuxCurrentWorkspaceObject {
+                [PSCustomObject]@{
+                    ref         = 'workspace:local-1'
+                    title       = '🟢 Feat X'
+                    description = 'wtw: snowmain1/feat-x'
+                }
+            }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw __cmux_init_current
+
+            Should -Invoke Enter-WtwWorktree -Times 1 -Exactly -ParameterFilter { $Name -eq 'feat-x' }
+            Should -Invoke Invoke-WtwCmuxRawCommand -Times 1 -Exactly -ParameterFilter {
+                $joined = $ArgumentList -join ' '
+                $joined -like "surface resume set --kind wtw * --cwd $([System.IO.Path]::GetFullPath($wtPath)) --shell wtw go feat-x"
+            }
+        }
+    }
+
+    It 'recovers a humanized local repo title like 🔵 🎭 kulissa landing when cwd is home' {
+        $reg = $script:fakeRegistry
+        InModuleScope wtw -Parameters @{ reg = $reg } {
+            param($reg)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwColors { [PSCustomObject]@{ assignments = [PSCustomObject]@{} } }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { $null }
+            Mock Get-WtwCmuxWorkspaceByRef { $null }
+            Mock Get-WtwCmuxCurrentWorkspaceObject {
+                [PSCustomObject]@{
+                    ref         = 'workspace:local-1'
+                    title       = '🔵 🎭 kulissa landing'
+                    description = $null
+                }
+            }
+            Mock Invoke-WtwCmuxCommand { [PSCustomObject]@{ ExitCode = 1; Output = '' } }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw __cmux_init_current
+
+            Should -Invoke Enter-WtwWorktree -Times 1 -Exactly -ParameterFilter { $Name -eq 'kl' }
+        }
+    }
+
+    It 'resolves a generated local group header to its group repo even when cwd is a different repo, and preserves header title' {
+        $reg = $script:fakeRegistry
+        InModuleScope wtw -Parameters @{ reg = $reg } {
+            param($reg)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwColors { [PSCustomObject]@{ assignments = [PSCustomObject]@{} } }
+            Mock Get-WtwSelfBadge { '🍏SP' }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { 'kl' }
+            Mock Get-WtwCmuxWorkspaceByRef {
+                [PSCustomObject]@{
+                    ref   = 'workspace:local-1'
+                    title = '🍏SP/🛏️ chezmoi'
+                }
+            }
+            Mock Get-WtwCmuxWorkspaceGroups {
+                @(
+                    [PSCustomObject]@{
+                        Ref        = 'workspace_group:7'
+                        Name       = '🍏SP/🛏️ chezmoi'
+                        Key        = 'wtw.group.self.chezmoi'
+                        AnchorRef  = 'workspace:local-1'
+                        Generated  = $true
+                        MemberRefs = @('workspace:local-1', 'workspace:local-2')
+                    }
+                )
+            }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw __cmux_init_current
+
+            Should -Invoke Enter-WtwWorktree -Times 1 -Exactly -ParameterFilter { $Name -eq 'cm' }
+            Should -Invoke Invoke-WtwCmuxRawCommand -Times 0 -Exactly -ParameterFilter {
+                ($ArgumentList -join ' ') -like 'workspace-action --workspace workspace:local-1 --action rename*'
+            }
+        }
+    }
+
+    It 'resolves a local group header from its <selfBadge>/<repo> title when the group has no idempotency key' {
+        $reg = $script:fakeRegistry
+        InModuleScope wtw -Parameters @{ reg = $reg } {
+            param($reg)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwColors { [PSCustomObject]@{ assignments = [PSCustomObject]@{} } }
+            Mock Get-WtwSelfBadge { '🍏SP' }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { 'kl' }
+            Mock Get-WtwCmuxWorkspaceByRef {
+                [PSCustomObject]@{
+                    ref   = 'workspace:local-1'
+                    title = '🍏SP/🛏️ chezmoi'
+                }
+            }
+            Mock Get-WtwCmuxWorkspaceGroups {
+                @(
+                    [PSCustomObject]@{
+                        Ref        = 'workspace_group:7'
+                        Name       = '🍏SP/🛏️ chezmoi'
+                        Key        = ''
+                        AnchorRef  = 'workspace:local-1'
+                        Generated  = $true
+                        MemberRefs = @('workspace:local-1', 'workspace:local-2')
+                    }
+                )
+            }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw __cmux_init_current
+
+            Should -Invoke Enter-WtwWorktree -Times 1 -Exactly -ParameterFilter { $Name -eq 'cm' }
+        }
+    }
+
+    It 'does not hijack an unrelated workspace in home with no wtw metadata' {
+        $reg = $script:fakeRegistry
+        InModuleScope wtw -Parameters @{ reg = $reg } {
+            param($reg)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { $null }
+            Mock Get-WtwCmuxWorkspaceByRef { $null }
+            Mock Get-WtwCmuxCurrentWorkspaceObject {
+                [PSCustomObject]@{
+                    ref         = 'workspace:local-1'
+                    title       = 'Terminal'
+                    description = $null
+                }
+            }
+            Mock Invoke-WtwCmuxCommand { [PSCustomObject]@{ ExitCode = 1; Output = '' } }
+            Mock Get-WtwCmuxWorkspaceGroups { @() }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw __cmux_init_current
+
+            Should -Invoke Enter-WtwWorktree -Times 0 -Exactly
+        }
+    }
+
+    It 'wtw cmux reattach recovers a restored local tab from home via sidebar status' {
+        $reg = $script:fakeRegistry
+        $snPath = $script:snPath
+        InModuleScope wtw -Parameters @{ reg = $reg; snPath = $snPath } {
+            param($reg, $snPath)
+            Mock Get-WtwRegistry { $reg }
+            Mock Get-WtwColors { [PSCustomObject]@{ assignments = [PSCustomObject]@{ 'snowmain1/main' = '#aaaaaa' } } }
+            Mock Test-WtwCmuxPresent { $true }
+            Mock Get-WtwCmuxCurrentRemoteSession { $null }
+            Mock Resolve-WtwCurrentTarget { $null }
+            Mock Get-WtwCmuxWorkspaceByRef { $null }
+            Mock Get-WtwCmuxCurrentWorkspaceObject {
+                [PSCustomObject]@{
+                    ref         = 'workspace:local-1'
+                    title       = '⚪ 🎸 snowmain1'
+                    description = $null
+                }
+            }
+            Mock Invoke-WtwCmuxCommand {
+                param($ArgumentList)
+                if (($ArgumentList -join ' ') -eq 'sidebar-state --workspace workspace:local-1') {
+                    return [PSCustomObject]@{
+                        ExitCode = 0
+                        Output   = "cwd=/Users/sno`nstatus_count=1`n  wtw=snowmain1 icon=git-branch color=#aaaaaa priority=90"
+                    }
+                }
+                return [PSCustomObject]@{ ExitCode = 1; Output = '' }
+            }
+            Mock Get-WtwCmuxBin { 'cmux' }
+            Mock Invoke-WtwCmuxRawCommand { [PSCustomObject]@{ ExitCode = 0; Output = '' } }
+            Mock Enter-WtwWorktree {}
+
+            Invoke-Wtw cmux reattach
+
+            Should -Invoke Enter-WtwWorktree -Times 1 -Exactly -ParameterFilter { $Name -eq 'sn1' }
+            Should -Invoke Invoke-WtwCmuxRawCommand -Times 1 -Exactly -ParameterFilter {
+                $joined = $ArgumentList -join ' '
+                $joined -like "surface resume set --kind wtw * --cwd $([System.IO.Path]::GetFullPath($snPath)) --shell wtw go sn1"
+            }
+        }
+    }
+}

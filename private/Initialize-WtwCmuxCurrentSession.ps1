@@ -1,4 +1,4 @@
-function Initialize-WtwCmuxCurrentSession {
+﻿function Initialize-WtwCmuxCurrentSession {
     <#
     .SYNOPSIS
         Apply wtw metadata to the current cmux workspace and optional terminal session.
@@ -73,8 +73,10 @@ function Initialize-WtwCmuxCurrentSession {
 
     if (-not $env:CMUX_WORKSPACE_ID) { return }
 
-    $currentName = Resolve-WtwCurrentTarget
-    if (-not $currentName) { return }
+    $resolvedLocal = Resolve-WtwCmuxCurrentLocalTarget -PreferWorkspaceForGroupHeader:$ApplyTerminalSession
+    if (-not ($resolvedLocal -and $resolvedLocal.Name)) { return }
+    $currentName = $resolvedLocal.Name
+    $isGroupHeader = [bool]$resolvedLocal.IsGroupHeader
 
     $target = & { Resolve-WtwTarget $currentName } 6>$null
     if (-not $target) { return }
@@ -90,6 +92,7 @@ function Initialize-WtwCmuxCurrentSession {
         & $setResume `
             -LocalName $currentName `
             -PrettyName $prettyName `
+            -Cwd $metadata.Path `
             -InvokeRawCommand $invokeRawCommand `
             -CmuxBin $cmuxBin
     }
@@ -104,7 +107,9 @@ function Initialize-WtwCmuxCurrentSession {
     }
 
     if ($invokeRawCommand) {
-        & $invokeRawCommand -CmuxBin $cmuxBin -ArgumentList @('workspace-action', '--workspace', $env:CMUX_WORKSPACE_ID, '--action', 'rename', '--title', $prettyName) | Out-Null
+        if (-not $isGroupHeader) {
+            & $invokeRawCommand -CmuxBin $cmuxBin -ArgumentList @('workspace-action', '--workspace', $env:CMUX_WORKSPACE_ID, '--action', 'rename', '--title', $prettyName) | Out-Null
+        }
         if ($color) {
             & $invokeRawCommand -CmuxBin $cmuxBin -ArgumentList @('workspace-action', '--workspace', $env:CMUX_WORKSPACE_ID, '--action', 'set-color', '--color', $color) | Out-Null
         }
